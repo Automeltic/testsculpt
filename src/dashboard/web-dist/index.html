@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>TestSculpt Dashboard</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #0f172a; color: #e2e8f0; min-height: 100vh; }
+  .sidebar { position: fixed; left: 0; top: 0; width: 240px; height: 100vh; background: #1e293b; padding: 20px; border-right: 1px solid #334155; }
+  .sidebar h1 { font-size: 18px; margin-bottom: 20px; color: #38bdf8; }
+  .sidebar ul { list-style: none; }
+  .sidebar li { padding: 8px 12px; cursor: pointer; border-radius: 6px; margin-bottom: 4px; }
+  .sidebar li:hover { background: #334155; }
+  .sidebar li.active { background: #0ea5e9; color: white; }
+  .main { margin-left: 240px; padding: 30px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 30px; }
+  .card { background: #1e293b; padding: 20px; border-radius: 12px; border: 1px solid #334155; }
+  .card h3 { font-size: 13px; color: #94a3b8; margin-bottom: 8px; text-transform: uppercase; }
+  .card .value { font-size: 32px; font-weight: bold; color: #38bdf8; }
+  .card .value.warning { color: #fbbf24; }
+  .card .value.danger { color: #ef4444; }
+  .section { background: #1e293b; padding: 20px; border-radius: 12px; border: 1px solid #334155; margin-bottom: 20px; }
+  .section h2 { font-size: 16px; margin-bottom: 16px; color: #f1f5f9; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid #334155; font-size: 13px; }
+  th { color: #94a3b8; font-weight: 600; }
+  .badge { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .badge.green { background: #064e3b; color: #34d399; }
+  .badge.red { background: #7f1d1d; color: #f87171; }
+  .badge.yellow { background: #78350f; color: #fbbf24; }
+  .btn { padding: 8px 16px; background: #0ea5e9; color: white; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
+  .btn:hover { background: #0284c7; }
+  .btn.danger { background: #ef4444; }
+  .btn.danger:hover { background: #dc2626; }
+  .btn.success { background: #10b981; }
+  .btn.success:hover { background: #059669; }
+  .toast { position: fixed; bottom: 20px; right: 20px; padding: 12px 20px; background: #10b981; color: white; border-radius: 8px; display: none; }
+  .empty { color: #64748b; text-align: center; padding: 40px; }
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <h1>TestSculpt</h1>
+  <ul id="projectList"></ul>
+</div>
+<div class="main">
+  <div class="grid">
+    <div class="card"><h3>Lines Covered</h3><div class="value" id="linesPct">-</div></div>
+    <div class="card"><h3>Branches</h3><div class="value" id="branchesPct">-</div></div>
+    <div class="card"><h3>Functions</h3><div class="value" id="functionsPct">-</div></div>
+  </div>
+  <div class="section">
+    <h2>Source Files</h2>
+    <table><thead><tr><th>File</th><th>Hash</th><th>Status</th></tr></thead><tbody id="sourcesBody"></tbody></table>
+  </div>
+  <div class="section">
+    <h2>Test Files</h2>
+    <table><thead><tr><th>Path</th><th>Runner</th><th>Manual Override</th><th>Actions</th></tr></thead><tbody id="testFilesBody"></tbody></table>
+  </div>
+  <div class="section">
+    <h2>Test Cases</h2>
+    <table><thead><tr><th>Description</th><th>Input</th><th>Expected</th><th>AI Suggested</th><th>Actions</th></tr></thead><tbody id="testCasesBody"></tbody></table>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script>
+let selectedProjectId = null;
+const api = (path) => '/api' + path;
+
+async function fetchJSON(url, opts) {
+  const res = await fetch(api(url), opts || {});
+  if (res.status === 204) return null;
+  if (!res.ok) throw new Error(await res.text());
+  return res.json();
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  setTimeout(() => t.style.display = 'none', 2500);
+}
+
+function pctClass(v, threshold) {
+  if (v >= threshold) return '';
+  if (v >= threshold - 10) return 'warning';
+  return 'danger';
+}
+
+async function loadProjects() {
+  const projects = await fetchJSON('/projects');
+  const list = document.getElementById('projectList');
+  list.innerHTML = '';
+  if (projects.length === 0) {
+    list.innerHTML = '<li class="empty">No projects yet</li>';
+    return;
+  }
+  projects.forEach(p => {
+    const li = document.createElement('li');
+    li.textContent = p.root_path.split('/').pop();
+    li.onclick = () => selectProject(p.id);
+    if (p.id === selectedProjectId) li.classList.add('active');
+    list.appendChild(li);
+  });
+  if (!selectedProjectId) selectProject(projects[0].id);
+}
+
+async function selectProject(id) {
+  selectedProjectId = id;
+  document.querySelectorAll('#projectList li').forEach(li => li.classList.remove('active'));
+  await loadProjectData(id);
+  loadProjects();
+}
+
+async function loadProjectData(id) {
+  const cov = await fetchJSON('/projects/' + id + '/coverage');
+  if (cov) {
+    document.getElementById('linesPct').textContent = cov.lines.toFixed(1) + '%';
+    document.getElementById('branchesPct').textContent = cov.branches.toFixed(1) + '%';
+    document.getElementById('functionsPct').textContent = cov.functions.toFixed(1) + '%';
+  } else {
+    document.getElementById('linesPct').textContent = '-';
+    document.getElementById('branchesPct').textContent = '-';
+    document.getElementById('functionsPct').textContent = '-';
+  }
+  const sources = await fetchJSON('/projects/' + id + '/sources');
+  const sb = document.getElementById('sourcesBody');
+  sb.innerHTML = sources.length ? sources.map(s => `<tr><td>${s.file_path}</td><td>${s.file_hash.slice(0,8)}...</td><td><span class="badge green">analyzed</span></td></tr>`).join('') : '<tr><td colspan="3" class="empty">No files</td></tr>';
+  const testFiles = await fetchJSON('/projects/' + id + '/test-files');
+  const tb = document.getElementById('testFilesBody');
+  tb.innerHTML = testFiles.length ? testFiles.map(tf => `<tr><td>${tf.file_path}</td><td>${tf.runner}</td><td><span class="badge ${tf.is_manual_override ? 'yellow' : 'green'}">${tf.is_manual_override ? 'Yes' : 'No'}</span></td><td><button class="btn" onclick="toggleOverride(${tf.id}, ${!tf.is_manual_override})">${tf.is_manual_override ? 'Unmark' : 'Mark Manual'}</button></td></tr>`).join('') : '<tr><td colspan="4" class="empty">No tests</td></tr>';
+  const testCases = await fetchJSON('/projects/' + id + '/test-cases');
+  const tcb = document.getElementById('testCasesBody');
+  tcb.innerHTML = testCases.length ? testCases.map(tc => `<tr><td>${tc.description}</td><td><code>${tc.input}</code></td><td><code>${tc.expected_output}</code></td><td><span class="badge ${tc.is_ai_suggested ? 'green' : 'yellow'}">${tc.is_ai_suggested ? 'AI' : 'Manual'}</span></td><td><button class="btn danger" onclick="deleteCase(${tc.id})">Delete</button></td></tr>`).join('') : '<tr><td colspan="5" class="empty">No test cases</td></tr>';
+}
+
+async function toggleOverride(fileId, isOverride) {
+  await fetchJSON('/test-files/' + fileId + '/override', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ isManualOverride: isOverride }) });
+  showToast(isOverride ? 'Marked as manual override' : 'Manual override removed');
+  loadProjectData(selectedProjectId);
+}
+async function deleteCase(id) {
+  await fetchJSON('/test-cases/' + id, { method: 'DELETE' });
+  showToast('Test case deleted');
+  loadProjectData(selectedProjectId);
+}
+window.toggleOverride = toggleOverride;
+window.deleteCase = deleteCase;
+
+loadProjects();
+</script>
+</body>
+</html>

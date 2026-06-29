@@ -1,0 +1,15 @@
+node_modules/
+dist/
+web/node_modules/
+web/dist/
+*.log
+.env
+coverage/
+.testsculpt.db
+.testsculpt.sqlite
+*.sqlite
+*.db
+.DS_Store
+.idea/
+.vscode/
+opencode.log
